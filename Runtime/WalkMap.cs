@@ -71,6 +71,25 @@ namespace ITKamianets.Engine.VRoom
 			});
 		}
 
+		/// <summary>On the ground floor: nobody walks through the steps or under them. The floor before the first step stays free.</summary>
+		public void BlockStairs(StairPlan stairs, float space)
+		{
+			foreach (var part in stairs.Parts) BlockStrip(part, space);
+		}
+
+		/// <summary>On the floor above: nobody falls into the opening over the stairs.</summary>
+		public void BlockOpening(StairPlan stairs, float space)
+		{
+			foreach (var opening in stairs.Openings) BlockStrip(opening, space);
+		}
+
+		void BlockStrip(PlanStrip strip, float space)
+		{
+			// A place counts as its nearest cell, and for a place over the edge that one may be beside the strip.
+			var rounded = Cell / 2f * (Mathf.Abs(strip.Forward.x) + Mathf.Abs(strip.Forward.y)) + 0.001f;
+			BlockBox(strip.Middle, new Vector2(strip.Width, strip.Length), strip.Yaw, space + rounded);
+		}
+
 		public void BlockWhere(Func<Vector2, bool> blocked)
 		{
 			for (var cell = 0; cell < _blocked.Length; cell++)

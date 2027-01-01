@@ -14,7 +14,7 @@ namespace ITKamianets.Engine.VRoom.Tests
 	{
 		const string Id = "0123456789abcdef0123456789abcdef";
 
-		static string Part(string id, string parent, string data) => "{\"id\":\"" + id + "\",\"parentId\":\"" + parent + "\",\"name\":\"" + id + "\",\"metadata\":{\"properties\":{\"vroom\":" + data + "}}}";
+		internal static string Part(string id, string parent, string data) => "{\"id\":\"" + id + "\",\"parentId\":\"" + parent + "\",\"name\":\"" + id + "\",\"metadata\":{\"properties\":{\"vroom\":" + data + "}}}";
 
 		/// <summary>4 by 3 metres, listed out of order, with a door in the wall on the right.</summary>
 		static string Room(string more = "") => "{\"sceneId\":\"" + Id + "\",\"objects\":[" + string.Join(",", new[]
