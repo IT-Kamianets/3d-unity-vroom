@@ -1,6 +1,6 @@
 {
   "name": "com.itkamianets.3d-unity-vroom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "Unity VRoom",
   "description": "Loads a room made in VRoom by its project id: walls, doors, windows, finishes and furniture, with ways for people around it.",
   "unity": "6000.7",
