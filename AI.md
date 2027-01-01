@@ -26,6 +26,7 @@
 ## Traps
 
 - `VRoomRoom.Things`, `Project.Walls` and `VRoomGeometry` are about one floor. Ask `room.Upper` and `project.Upper` for the other.
+- `WalkMap.Way` ends at the asked place even when it is blocked (a chair, a step). `StandNear` gives a place to stand, never on the stairs or over the opening.
 - Heights of the floor above are from its own floor: add `project.Storey`, or use the transform of `room.Upper`.
 - The angle of the stairs is measured from x towards z, so it turns the other way round than the angle of a piece.
 - An opening is measured from the start of its wall. An inner wall that is joined to the outside wall moves its start, so `Read` moves the openings too.

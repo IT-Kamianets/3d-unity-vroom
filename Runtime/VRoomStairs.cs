@@ -212,11 +212,12 @@ namespace ITKamianets.Engine.VRoom
 				if (far >= -near) kept.Add(a);
 				if ((far > near && next < -near) || (far < -near && next > near)) kept.Add(a + (b - a) * (far / (far - next)));
 			}
+			// From its own corner: far from zero the products are too big for a small piece.
 			var area = 0f;
-			for (var i = 0; i < kept.Count; i++)
+			for (var i = 1; i + 1 < kept.Count; i++)
 			{
-				var next = kept[(i + 1) % kept.Count];
-				area += kept[i].x * next.y - next.x * kept[i].y;
+				var (a, b) = (kept[i] - kept[0], kept[i + 1] - kept[0]);
+				area += a.x * b.y - b.x * a.y;
 			}
 			return Mathf.Abs(area) < 1e-6f ? new Vector2[0] : kept.ToArray();
 		}

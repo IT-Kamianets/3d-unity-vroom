@@ -74,6 +74,8 @@ namespace ITKamianets.Engine.VRoom
 		public StairPlan Stairs { get; private set; }
 
 		GameObject _low;
+		/// <summary>What is seen of this floor. The colliders are beside it: hidden or not, the floor above holds who stands on it.</summary>
+		Transform _looks;
 		bool _inside, _showUpper, _isUpper;
 		readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
 		readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
@@ -107,7 +109,7 @@ namespace ITKamianets.Engine.VRoom
 			_low.SetActive(!whole);
 			if (Upper == null) return;
 			Upper.Inside = _inside;
-			Upper.gameObject.SetActive(whole);
+			Upper._looks.gameObject.SetActive(whole);
 		}
 
 		/// <summary>Every finish of the project: draw them first with <see cref="FinishCatalog.Prepare"/>.</summary>
@@ -145,6 +147,7 @@ namespace ITKamianets.Engine.VRoom
 			room.Project = project;
 			room.Stairs = stairs;
 			room._isUpper = isUpper;
+			room._looks = isUpper ? Child(room.transform, "Looks").transform : room.transform;
 			room.Whole = room.Child("Whole");
 			room._low = room.Child("Low");
 			room.BuildFloors();
@@ -152,7 +155,7 @@ namespace ITKamianets.Engine.VRoom
 			foreach (var piece in project.Pieces)
 			{
 				var root = new GameObject(string.IsNullOrEmpty(piece.Title) ? "Piece" : piece.Title).transform;
-				root.SetParent(room.transform, false);
+				root.SetParent(room._looks, false);
 				root.localPosition = new Vector3(piece.X, piece.Y, piece.Z);
 				root.localRotation = Quaternion.Euler(0f, piece.Angle, 0f);
 				var model = catalog.Find(piece.Url);
@@ -211,10 +214,12 @@ namespace ITKamianets.Engine.VRoom
 			foreach (var made in _made) Destroy(made);
 		}
 
-		GameObject Child(string title)
+		GameObject Child(string title) => Child(_looks, title);
+
+		static GameObject Child(Transform parent, string title)
 		{
 			var child = new GameObject(title);
-			child.transform.SetParent(transform, false);
+			child.transform.SetParent(parent, false);
 			return child;
 		}
 
@@ -284,7 +289,7 @@ namespace ITKamianets.Engine.VRoom
 			var whole = new Shapes();
 			var glass = Painted("Glass", new Color(0.75f, 0.88f, 0.95f, 0.28f), 0.85f);
 			var trim = Painted("Trim", new Color(0.23f, 0.21f, 0.2f), 0.3f);
-			var blocks = Child("Blocks").transform;
+			var blocks = Child(transform, "Blocks").transform;
 			VRoomOpening entrance = null;
 			if (!_isUpper)
 			{

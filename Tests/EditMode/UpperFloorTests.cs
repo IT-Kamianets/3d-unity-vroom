@@ -122,6 +122,15 @@ namespace ITKamianets.Engine.VRoom.Tests
 		}
 
 		[Test]
+		public void Floor_IsCutFarFromZeroToo()
+		{
+			var stairs = Read(2).Stairs;
+			(stairs.X, stairs.Z) = (2048f, 2048f);
+			var plan = StairPlan.Of(stairs, Storey);
+			Assert.AreEqual(1, plan.Cut(new Rect(2040f, 2040f, 0.5f, 0.5f)).Count);
+		}
+
+		[Test]
 		public void Mirror_TurnsToTheOtherSide()
 		{
 			var (plain, mirrored) = (StairPlan.Of(Read(1)), StairPlan.Of(Read(1, 90f, true)));
@@ -181,20 +190,47 @@ namespace ITKamianets.Engine.VRoom.Tests
 		}
 
 		[Test]
-		public void WalkMap_GoesAroundTheStairs([Values(0, 1, 2)] int shape)
+		public void WalkMap_GoesAroundTheStairs([Values(0, 1, 2)] int shape, [Values(90f, 30f)] float angle)
 		{
-			var project = Read(shape);
+			var project = Read(shape, angle);
 			var plan = StairPlan.Of(project);
 			var ground = new WalkMap(VRoomGeometry.Bounds(project));
 			ground.BlockStairs(plan, 0.25f);
 			ground.Reach(new Vector2(0.5f, 0.5f));
 			Assert.IsTrue(ground.CanStand(plan.Entry.Middle));
-			foreach (var part in plan.Parts) Assert.IsFalse(ground.CanStand(part.Middle));
+			foreach (var part in plan.Parts)
+			{
+				Assert.IsFalse(ground.CanStand(part.Middle));
+				var stand = ground.StandNear(part.Middle, 3f);
+				Assert.IsTrue(stand.HasValue);
+				Assert.IsFalse(plan.On(stand.Value, 0.2f), "A way that ends there is beside the stairs");
+				Assert.AreEqual(stand.Value, ground.Way(new Vector2(0.5f, 0.5f), stand.Value)[^1]);
+			}
 			var above = new WalkMap(VRoomGeometry.Bounds(project.Upper));
 			above.BlockOpening(plan, 0.25f);
 			above.Reach(new Vector2(0.5f, 0.5f));
 			Assert.IsTrue(above.CanStand(plan.Exit.Middle));
 			foreach (var opening in plan.Openings) Assert.IsFalse(above.CanStand(opening.Middle));
+
+			// Not even at the very edge, whatever cell that is.
+			var (steps, edge) = (new WalkMap(VRoomGeometry.Bounds(project)), new WalkMap(VRoomGeometry.Bounds(project)));
+			steps.BlockStairs(plan, 0f);
+			edge.BlockOpening(plan, 0f);
+			steps.Reach(new Vector2(0.5f, 0.5f));
+			edge.Reach(new Vector2(0.5f, 0.5f));
+			for (var x = 0f; x < 9f; x += 0.03f)
+				for (var z = 0f; z < 8f; z += 0.03f)
+				{
+					var point = new Vector2(x, z);
+					if (plan.On(point)) Assert.IsFalse(steps.CanStand(point), "On the steps at " + point);
+					if (plan.OverOpening(point)) Assert.IsFalse(edge.CanStand(point), "Over the opening at " + point);
+				}
+		}
+
+		static bool Seen(VRoomRoom floor)
+		{
+			foreach (var part in floor.GetComponentsInChildren<Renderer>(true)) if (part.gameObject.activeInHierarchy) return true;
+			return false;
 		}
 
 		[Test]
@@ -206,19 +242,20 @@ namespace ITKamianets.Engine.VRoom.Tests
 				Assert.AreEqual(Storey, room.Upper.transform.localPosition.y, 1e-4f);
 				Assert.AreEqual(1, room.Things.Count, "Things of the ground floor only");
 				Assert.AreEqual(1, room.Upper.Things.Count);
-				Assert.IsFalse(room.Upper.gameObject.activeSelf, "Nothing hides the ground floor from above");
+				Assert.IsFalse(Seen(room.Upper), "Nothing hides the ground floor from above");
 				Assert.IsFalse(room.Whole.activeSelf);
 				room.ShowUpper = true;
-				Assert.IsTrue(room.Upper.gameObject.activeSelf);
+				Assert.IsTrue(Seen(room.Upper));
 				Assert.IsTrue(room.Whole.activeSelf, "The ground floor is whole under it");
 				Assert.IsFalse(room.Upper.Whole.activeSelf);
 				Assert.IsFalse(room.Inside);
 				room.Inside = true;
 				Assert.IsTrue(room.Upper.Whole.activeSelf);
 				room.ShowUpper = false;
-				Assert.IsTrue(room.Upper.gameObject.activeSelf, "Somebody inside may look up the stairs");
+				Assert.IsTrue(Seen(room.Upper), "Somebody inside may look up the stairs");
 				room.Inside = false;
-				Assert.IsFalse(room.Upper.gameObject.activeSelf);
+				Assert.IsFalse(Seen(room.Upper));
+				foreach (var block in room.Upper.GetComponentsInChildren<Collider>(true)) Assert.IsTrue(block.gameObject.activeInHierarchy, "It still holds who stands on it");
 			}
 			finally { Object.DestroyImmediate(room.gameObject); }
 		}
@@ -256,6 +293,12 @@ namespace ITKamianets.Engine.VRoom.Tests
 				Physics.SyncTransforms();
 				foreach (var point in way) Walk(person, point);
 				Assert.AreEqual(Storey, person.transform.position.y, 0.1f, "Up");
+				room.Inside = false;
+				Physics.SyncTransforms();
+				for (var i = 0; i < 20; i++) person.Move(Vector3.down * 0.1f);
+				Assert.AreEqual(Storey, person.transform.position.y, 0.1f, "The view from above changes nothing");
+				room.Inside = true;
+				Physics.SyncTransforms();
 
 				// From the floor above straight at the opening, from every side but the exit.
 				foreach (var edge in room.Stairs.Edges())

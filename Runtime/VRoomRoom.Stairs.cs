@@ -29,7 +29,7 @@ namespace ITKamianets.Engine.VRoom
 			var body = Painted("Steps", new Color(0.93f, 0.91f, 0.86f), 0.2f);
 			var wood = Painted("Treads", new Color(0.6f, 0.42f, 0.27f), 0.35f);
 			var shapes = new Shapes();
-			var blocks = Child("StairBlocks").transform;
+			var blocks = Child(transform, "StairBlocks").transform;
 			for (var i = 0; i < Stairs.Parts.Count; i++)
 			{
 				var part = Stairs.Parts[i];
@@ -121,7 +121,7 @@ namespace ITKamianets.Engine.VRoom
 			const float slab = VRoomProject.SlabThickness;
 			var shapes = new Shapes();
 			var outside = Finished(UsualOutside, UsualOutside);
-			var blocks = Child("OpeningBlocks").transform;
+			var blocks = Child(transform, "OpeningBlocks").transform;
 			var (points, triangles) = (new List<Vector3>(), new List<int>());
 			foreach (var part in _grid.Rectangles(RoomGrid.Everything))
 				foreach (var piece in Stairs.Cut(part))

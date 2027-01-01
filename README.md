@@ -50,12 +50,17 @@ if (room.Upper != null)
 {
 	foreach (var thing in room.Upper.Things) { }                   // room.Things are those of the ground floor only
 	map.BlockStairs(room.Stairs, 0.25f);                           // on the map of the ground floor
-	upperMap.BlockOpening(room.Stairs, 0.25f);                     // on a map of its own for the floor above
+	var upperMap = new WalkMap(VRoomGeometry.Bounds(project.Upper)); // the floor above has a map of its own
+	upperMap.BlockOpening(room.Stairs, 0.25f);
+	upperMap.Reach(room.Stairs.Exit.Middle);                       // after its walls and furniture
+	var stand = upperMap.StandNear(place, 1f);                     // never over the opening; null when there is no place
 	var way = room.Stairs.Climb();                                 // points from the ground floor up to the floor above
 }
 ```
 
 - `room.Inside = true` shows both floors. Seen from above there is only the ground floor with the stairs; `room.ShowUpper = true` looks at the floor above instead.
+- The colliders of the floor above stay when it is hidden, so nobody falls down when the camera changes.
+- `Way` always ends where it is asked, also on the steps. Ask `StandNear` first when a place may be there.
 - A `CharacterController` walks up and down by itself (slope limit 45 degrees), and the railings hold it. People who follow a `WalkMap` need the points of `Climb`.
 - A game that wants only the ground floor sets `project.Upper = null` before `Build`. Then there are no stairs either.
 
