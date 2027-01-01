@@ -1,6 +1,6 @@
 # 3d-unity-vroom
 
-Loads a room made in [VRoom](https://github.com/IT-Kamianets/VRoom) by its project id and builds it in a Unity scene: outside and inner walls, doors, windows, finishes and furniture from the Assetra catalog. It also knows where people can walk. It has no words, prices or rules of a game.
+Loads a room made in [VRoom](https://github.com/IT-Kamianets/VRoom) by its project id and builds it in a Unity scene: outside and inner walls, doors, windows, finishes and furniture from the Assetra catalog, on one floor or on two with the stairs between them. It also knows where people can walk. It has no words, prices or rules of a game.
 
 ### Install
 
@@ -40,6 +40,24 @@ var map = new WalkMap(VRoomGeometry.Bounds(project));              // mark walls
 - `room.Inside = false` cuts the walls near the camera low, for a view from above. `true` shows whole walls and the ceiling.
 - `VRoomThing.Model.Tags` says what a piece is. A game reads its own tags, for example `coffee:till`.
 - `light: true` loads the small model files, for phones.
+
+### Two floors
+
+`project.Upper` is the floor above, read like the ground floor and on the same plan, and `project.Stairs` is the way to it. Both are null when the project has one floor.
+
+```csharp
+if (room.Upper != null)
+{
+	foreach (var thing in room.Upper.Things) { }                   // room.Things are those of the ground floor only
+	map.BlockStairs(room.Stairs, 0.25f);                           // on the map of the ground floor
+	upperMap.BlockOpening(room.Stairs, 0.25f);                     // on a map of its own for the floor above
+	var way = room.Stairs.Climb();                                 // points from the ground floor up to the floor above
+}
+```
+
+- `room.Inside = true` shows both floors. Seen from above there is only the ground floor with the stairs; `room.ShowUpper = true` looks at the floor above instead.
+- A `CharacterController` walks up and down by itself (slope limit 45 degrees), and the railings hold it. People who follow a `WalkMap` need the points of `Climb`.
+- A game that wants only the ground floor sets `project.Upper = null` before `Build`. Then there are no stairs either.
 
 Unity 6000.7 with URP. The materials are in `Runtime/Resources/VRoom`, so a player has their shaders.
 

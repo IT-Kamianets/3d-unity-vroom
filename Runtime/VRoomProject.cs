@@ -49,10 +49,12 @@ namespace ITKamianets.Engine.VRoom
 		public string Id;
 	}
 
-	/// <summary>What a VRoom project says about its ground floor. Metres, the plan of VRoom: x and z on the floor, y up, as in Unity.</summary>
+	/// <summary>What a VRoom project says about its ground floor, and in <see cref="Upper"/> about the floor above. Metres, the plan of VRoom: x and z on the floor, y up, as in Unity.</summary>
 	public sealed class VRoomProject
 	{
 		public const float OutsideThickness = 0.3f;
+		/// <summary>Between the walls of one floor and the next.</summary>
+		public const float SlabThickness = 0.3f;
 
 		public string Id, Name;
 		public long Revision;
@@ -65,6 +67,24 @@ namespace ITKamianets.Engine.VRoom
 		public List<VRoomLabel> Rooms = new List<VRoomLabel>();
 		public List<VRoomRoomFinish> RoomFinishes = new List<VRoomRoomFinish>();
 		public List<VRoomWallFinish> WallFinishes = new List<VRoomWallFinish>();
+		/// <summary>The floor above on the same plan, with heights from its own floor. Null when there is one floor. Without it a game has the ground floor alone.</summary>
+		public VRoomProject Upper;
+		/// <summary>The way to <see cref="Upper"/>; <see cref="StairPlan"/> knows its steps.</summary>
+		public VRoomStairs Stairs;
+
+		/// <summary>How high the walls of this floor are.</summary>
+		public float WallHeight
+		{
+			get
+			{
+				var height = 0f;
+				foreach (var wall in Walls) if (wall.Outside) height = Math.Max(height, wall.Height);
+				return height < 1f ? 2.7f : height;
+			}
+		}
+
+		/// <summary>How high the floor above is over this one.</summary>
+		public float Storey => WallHeight + SlabThickness;
 
 		static readonly Regex IdPattern = new Regex("(?<![0-9a-zA-Z])[0-9a-fA-F]{32}(?![0-9a-zA-Z])");
 
@@ -86,6 +106,7 @@ namespace ITKamianets.Engine.VRoom
 			var project = FromScene(scene);
 			project.Name = Text(fields["name"], project.Name);
 			project.Revision = (long)Number(fields["revision"]);
+			if (project.Upper != null) project.Upper.Revision = project.Revision;
 			return project;
 		}
 
@@ -124,8 +145,8 @@ namespace ITKamianets.Engine.VRoom
 		static VRoomProject FromScene(JObject scene)
 		{
 			var parts = new List<Part>();
-			JObject root = null;
-			var name = "";
+			JObject root = null, above = null, stairs = null;
+			var (name, aboveName) = ("", "");
 			foreach (var item in scene["objects"] as JArray ?? new JArray())
 			{
 				// An object without this block was added by another tool.
@@ -136,14 +157,41 @@ namespace ITKamianets.Engine.VRoom
 					root = data;
 					name = Text(thing["name"], "");
 				}
+				else if (id == "vroom-upper")
+				{
+					above = data;
+					aboveName = Text(thing["name"], "");
+				}
+				else if (Text(data["part"], "") == "stairs") stairs = data;
 				else parts.Add(new Part { Id = id, Parent = Text(thing["parentId"], ""), Name = Text(thing["name"], ""), Kind = Text(data["part"], ""), Data = data, Index = (int)Number(data["index"]) });
 			}
 			if (root == null) throw new FormatException("Not a VRoom project");
 			parts.Sort((a, b) => a.Index.CompareTo(b.Index));
 
+			var sceneId = Text(scene["sceneId"], "");
+			var project = ReadFloor(parts, root, "", sceneId, name);
+			if (above == null || stairs == null) return project;
+			var upper = ReadFloor(parts, above, "upper-", sceneId, aboveName);
+			// Somebody still draws its walls.
+			if (!upper.Closed || upper.Walls.FindAll(wall => wall.Outside).Count < 3) return project;
+			project.Upper = upper;
+			project.Stairs = new VRoomStairs
+			{
+				Shape = Math.Min(2, Math.Max(0, (int)Number(stairs["shape"], 2f))), X = Number(stairs["x"]), Z = Number(stairs["z"]), Angle = Number(stairs["angle"]),
+				Width = Math.Min(1.6f, Math.Max(0.7f, Number(stairs["width"], 0.9f))), Mirror = Flag(stairs["mirror"]), Steep = Flag(stairs["steep"]),
+			};
+			return project;
+		}
+
+		/// <summary>One floor. The names of the parts of the floor above begin with <paramref name="prefix"/>.</summary>
+		static VRoomProject ReadFloor(List<Part> all, JObject root, string prefix, string id, string name)
+		{
+			var parts = new List<Part>();
+			foreach (var part in all)
+				if (part.Kind.StartsWith(prefix, StringComparison.Ordinal)) parts.Add(new Part { Id = part.Id, Parent = part.Parent, Name = part.Name, Kind = part.Kind.Substring(prefix.Length), Data = part.Data, Index = part.Index });
 			var project = new VRoomProject
 			{
-				Id = Text(scene["sceneId"], ""), Name = name, Closed = Flag(root["closed"]),
+				Id = id, Name = name, Closed = Flag(root["closed"]),
 				Floor = Text(root["finFloor"], ""), Wall = Text(root["finWall"], ""), Ceiling = Text(root["finCeiling"], ""),
 			};
 			project.ReadOutside(parts, Number(root["ox"]), Number(root["oz"]), Number(root["h0"]));
@@ -292,6 +340,13 @@ namespace ITKamianets.Engine.VRoom
 				var (x, z) = Move(finish.X, finish.Z);
 				var (nx, nz) = Turn(finish.NormalX, finish.NormalZ);
 				placed.WallFinishes.Add(new VRoomWallFinish { X = x, Z = z, NormalX = nx, NormalZ = nz, Id = finish.Id });
+			}
+			placed.Upper = Upper?.Placed(yaw, dx, dz);
+			if (Stairs != null)
+			{
+				var (x, z) = Move(Stairs.X, Stairs.Z);
+				// Measured the other way round than the turn of Unity.
+				placed.Stairs = new VRoomStairs { Shape = Stairs.Shape, X = x, Z = z, Angle = Stairs.Angle - yaw, Width = Stairs.Width, Mirror = Stairs.Mirror, Steep = Stairs.Steep };
 			}
 			return placed;
 		}

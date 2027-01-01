@@ -56,9 +56,9 @@ namespace ITKamianets.Engine.VRoom
 
 	/// <summary>
 	/// A VRoom project built in the scene. Seen from above the walls towards the camera are only a low edge; <see cref="Inside"/>
-	/// puts up everything, with the ceiling.
+	/// puts up everything, with the ceiling. A project with two floors has its stairs here and its second floor in <see cref="Upper"/>.
 	/// </summary>
-	public sealed class VRoomRoom : MonoBehaviour
+	public sealed partial class VRoomRoom : MonoBehaviour
 	{
 		const float LowEdge = 0.36f;
 		const float LowInner = 1f;
@@ -68,20 +68,46 @@ namespace ITKamianets.Engine.VRoom
 		public List<VRoomThing> Things { get; } = new List<VRoomThing>();
 		/// <summary>Walls and ceiling only for somebody inside. Switched off in the view from above.</summary>
 		public GameObject Whole { get; private set; }
+		/// <summary>The floor above with its own furniture, null when there is one floor. Its zero is its own floor. Switch it with <see cref="Inside"/> and <see cref="ShowUpper"/> of the ground floor.</summary>
+		public VRoomRoom Upper { get; private set; }
+		/// <summary>Where the steps are, on both floors; null when there is one floor.</summary>
+		public StairPlan Stairs { get; private set; }
 
 		GameObject _low;
+		bool _inside, _showUpper, _isUpper;
 		readonly List<UnityEngine.Object> _made = new List<UnityEngine.Object>();
 		readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
 		VRoomModels _models;
 
 		public bool Inside
 		{
-			get => Whole.activeSelf;
+			get => _inside;
 			set
 			{
-				Whole.SetActive(value);
-				_low.SetActive(!value);
+				_inside = value;
+				Show();
 			}
+		}
+
+		/// <summary>The view from above looks at the floor above, and the ground floor stands whole under it. Without this it looks at the ground floor, as if nothing was over it.</summary>
+		public bool ShowUpper
+		{
+			get => _showUpper;
+			set
+			{
+				_showUpper = value && Upper != null;
+				Show();
+			}
+		}
+
+		void Show()
+		{
+			var whole = _inside || _showUpper;
+			Whole.SetActive(whole);
+			_low.SetActive(!whole);
+			if (Upper == null) return;
+			Upper.Inside = _inside;
+			Upper.gameObject.SetActive(whole);
 		}
 
 		/// <summary>Every finish of the project: draw them first with <see cref="FinishCatalog.Prepare"/>.</summary>
@@ -91,20 +117,38 @@ namespace ITKamianets.Engine.VRoom
 			foreach (var room in project.RoomFinishes)
 				foreach (var id in new[] { room.Floor, room.Wall, room.Ceiling }) yield return id;
 			foreach (var wall in project.WallFinishes) yield return wall.Id;
+			if (project.Upper == null) yield break;
+			foreach (var id in FinishesOf(project.Upper)) yield return id;
 		}
 
 		/// <param name="view">The way the camera above looks, from above (x and z).</param>
 		/// <param name="sizeOf">How big a piece is before its model is there.</param>
 		public static VRoomRoom Build(VRoomProject project, VRoomCatalog catalog, Transform parent, Vector2 view, Func<VRoomPiece, VRoomModel, Vector3> sizeOf)
 		{
-			var room = new GameObject("VRoom " + project.Id).AddComponent<VRoomRoom>();
+			var stairs = StairPlan.Of(project);
+			var room = BuildFloor("VRoom " + project.Id, project, stairs, false, catalog, parent, view, sizeOf);
+			if (stairs != null)
+			{
+				room.BuildStairs();
+				room.Upper = BuildFloor("Upper", project.Upper, stairs, true, catalog, room.transform, view, sizeOf);
+				room.Upper.transform.localPosition = new Vector3(0f, stairs.Height, 0f);
+				room.Upper.BuildOpening();
+			}
+			room.Show();
+			return room;
+		}
+
+		static VRoomRoom BuildFloor(string title, VRoomProject project, StairPlan stairs, bool isUpper, VRoomCatalog catalog, Transform parent, Vector2 view, Func<VRoomPiece, VRoomModel, Vector3> sizeOf)
+		{
+			var room = new GameObject(title).AddComponent<VRoomRoom>();
 			room.transform.SetParent(parent, false);
 			room.Project = project;
+			room.Stairs = stairs;
+			room._isUpper = isUpper;
 			room.Whole = room.Child("Whole");
 			room._low = room.Child("Low");
 			room.BuildFloors();
 			room.BuildWalls(view.normalized);
-			room.Whole.SetActive(false);
 			foreach (var piece in project.Pieces)
 			{
 				var root = new GameObject(string.IsNullOrEmpty(piece.Title) ? "Piece" : piece.Title).transform;
@@ -123,22 +167,34 @@ namespace ITKamianets.Engine.VRoom
 		/// <summary>The same for models that come from somewhere else: <paramref name="model"/> gives the glTF binary file for an address, or null.</summary>
 		public async Task Furnish(Func<string, Task<byte[]>> model, VRoomCatalog catalog, bool light, Func<VRoomThing, bool> standIn = null)
 		{
+			// Both floors together: the same chair is read once.
 			_models = new VRoomModels(model);
 			var jobs = new List<Task>();
-			foreach (var thing in Things) jobs.Add(Furnish(thing, catalog.FileFor(thing.Piece.Url, light), standIn));
+			foreach (var floor in new[] { this, Upper })
+			{
+				if (floor == null) continue;
+				foreach (var thing in floor.Things) jobs.Add(floor.Furnish(_models, thing, catalog.FileFor(thing.Piece.Url, light), standIn));
+			}
 			await Task.WhenAll(jobs);
 		}
 
-		async Task Furnish(VRoomThing thing, string url, Func<VRoomThing, bool> standIn)
+		async Task Furnish(VRoomModels models, VRoomThing thing, string url, Func<VRoomThing, bool> standIn)
 		{
-			var bounds = await _models.Put(url, thing.Root);
+			var bounds = await models.Put(url, thing.Root);
 			if (this == null || thing.Root == null) return;
 			if (bounds != null)
 			{
 				thing.Size = bounds.Value.size;
 				thing.Loaded = true;
-				return;
 			}
+			else StandIn(thing, standIn);
+			if (!_isUpper) return;
+			// The sun shines through the floor above, or the ground floor would be a cave. So its furniture has no shadow either.
+			foreach (var part in thing.Root.GetComponentsInChildren<Renderer>(true)) part.shadowCastingMode = ShadowCastingMode.Off;
+		}
+
+		void StandIn(VRoomThing thing, Func<VRoomThing, bool> standIn)
+		{
 			if (standIn != null && standIn(thing)) return;
 			var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
 			box.name = "StandIn";
@@ -188,15 +244,19 @@ namespace ITKamianets.Engine.VRoom
 			_grid = new RoomGrid(Project);
 			var floor = new Shapes();
 			var above = new Shapes();
-			var height = 0f;
-			foreach (var wall in Project.Walls) if (wall.Outside) height = Mathf.Max(height, wall.Height);
-			if (height < 1f) height = 2.7f;
+			var height = Project.WallHeight;
+			// The stairs go through the ceiling of the ground floor and through the floor above.
+			void Flat(Shapes shapes, Material material, Rect part, float y, bool up, bool open)
+			{
+				if (!open) shapes.Flat(material, part, y, up);
+				else foreach (var piece in Stairs.Cut(part)) shapes.Flat(material, piece, y, up);
+			}
 			void Lay(int room, string floorId, string ceilingId, float lift)
 			{
 				foreach (var part in _grid.Rectangles(room))
 				{
-					if (floorId != null) floor.Flat(Finished(floorId, UsualFloor), part, lift, true);
-					if (ceilingId != null) above.Flat(Finished(ceilingId, UsualCeiling), part, height - lift, false);
+					if (floorId != null) Flat(floor, Finished(floorId, UsualFloor), part, lift, true, _isUpper);
+					if (ceilingId != null) Flat(above, Finished(ceilingId, UsualCeiling), part, height - lift, false, Stairs != null && !_isUpper);
 				}
 			}
 			Lay(RoomGrid.Everything, Project.Floor, Project.Ceiling, 0.004f);
@@ -205,7 +265,10 @@ namespace ITKamianets.Engine.VRoom
 				var room = _grid.RoomAt(new Vector2(finish.X, finish.Z));
 				if (room >= 0) Lay(room, Known(finish.Floor), Known(finish.Ceiling), 0.008f);
 			}
-			floor.Make(Child("Floor").transform, _made);
+			// A roof where the floor above is smaller. Elsewhere it is hidden inside the slab.
+			if (Stairs != null && !_isUpper)
+				foreach (var part in _grid.Rectangles(RoomGrid.Everything)) Flat(above, Finished(UsualOutside, UsualOutside), part, height + 0.005f, true, true);
+			floor.Make(Child("Floor").transform, _made, !_isUpper);
 			// The sun still comes in, or the room would be a cave.
 			above.Make(Whole.transform, _made, false);
 		}
@@ -222,9 +285,13 @@ namespace ITKamianets.Engine.VRoom
 			var glass = Painted("Glass", new Color(0.75f, 0.88f, 0.95f, 0.28f), 0.85f);
 			var trim = Painted("Trim", new Color(0.23f, 0.21f, 0.2f), 0.3f);
 			var blocks = Child("Blocks").transform;
-			var area = VRoomGeometry.Bounds(Project);
-			Block(blocks, new Vector3(area.center.x, -0.5f, area.center.y), new Vector3(area.width + 2f, 1f, area.height + 2f), 0f);
-			VRoomGeometry.Entrance(Project, out var front, out var entrance);
+			VRoomOpening entrance = null;
+			if (!_isUpper)
+			{
+				var area = VRoomGeometry.Bounds(Project);
+				Block(blocks, new Vector3(area.center.x, -0.5f, area.center.y), new Vector3(area.width + 2f, 1f, area.height + 2f), 0f);
+				VRoomGeometry.Entrance(Project, out _, out entrance);
+			}
 
 			foreach (var wall in Project.Walls)
 			{
@@ -236,10 +303,19 @@ namespace ITKamianets.Engine.VRoom
 				var target = wall.Outside && !near ? always : whole;
 				Side(target, wall, wall.Height, reach);
 				if (target == whole) Side(low, wall, Mathf.Min(wall.Height, wall.Outside ? LowEdge : LowInner), reach);
+				// The wall goes on over the edge of the floor, down to the walls of the ground floor.
+				if (_isUpper && wall.Outside)
+				{
+					var edge = Rect.MinMaxRect(-reach, -VRoomProject.SlabThickness, length + reach, 0f);
+					var along = (VRoomGeometry.End(wall) - VRoomGeometry.Start(wall)).normalized;
+					var material = Finished(UsualOutside, UsualOutside);
+					always.Face(material, VRoomGeometry.Start(wall) + outward * wall.Thickness / 2f, along, outward, edge);
+					always.Edges(material, VRoomGeometry.Start(wall), along, outward, edge, wall.Thickness / 2f);
+				}
 				foreach (var opening in wall.Openings) Frame(target, wall, opening, trim, glass);
 
-				var along = VRoomGeometry.End(wall) - VRoomGeometry.Start(wall);
-				var yaw = -Mathf.Atan2(along.y, along.x) * Mathf.Rad2Deg;
+				var way = VRoomGeometry.End(wall) - VRoomGeometry.Start(wall);
+				var yaw = -Mathf.Atan2(way.y, way.x) * Mathf.Rad2Deg;
 				foreach (var part in VRoomGeometry.Solid(wall, wall.Height, reach))
 				{
 					var at = VRoomGeometry.At(wall, part.center.x);
@@ -253,18 +329,19 @@ namespace ITKamianets.Engine.VRoom
 					Block(blocks, new Vector3(at.x, 1.25f, at.y), new Vector3(opening.Width, 2.5f, 0.1f), yaw);
 				}
 			}
-			always.Make(Child("Walls").transform, _made);
+			always.Make(Child("Walls").transform, _made, !_isUpper);
 			low.Make(_low.transform, _made);
 			whole.Make(Whole.transform, _made, false);
 		}
 
-		static void Block(Transform parent, Vector3 at, Vector3 size, float yaw)
+		static BoxCollider Block(Transform parent, Vector3 at, Vector3 size, float yaw)
 		{
 			var block = new GameObject("Block").AddComponent<BoxCollider>();
 			block.transform.SetParent(parent, false);
 			block.transform.localPosition = at;
 			block.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
 			block.size = size;
+			return block;
 		}
 
 		void Side(Shapes shapes, VRoomWall wall, float height, float reach)
@@ -350,9 +427,15 @@ namespace ITKamianets.Engine.VRoom
 
 			readonly Dictionary<Material, Part> _parts = new Dictionary<Material, Part>();
 
-			void Quad(Material material, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, Rect metres)
+			Part Of(Material material)
 			{
 				if (!_parts.TryGetValue(material, out var part)) _parts[material] = part = new Part();
+				return part;
+			}
+
+			public void Quad(Material material, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, Rect metres)
+			{
+				var part = Of(material);
 				var first = part.Points.Count;
 				part.Points.AddRange(new[] { a, b, c, d });
 				for (var i = 0; i < 4; i++) part.Normals.Add(normal);
@@ -363,6 +446,31 @@ namespace ITKamianets.Engine.VRoom
 
 			public void Flat(Material material, Rect area, float y, bool up) =>
 				Quad(material, new Vector3(area.xMin, y, area.yMin), new Vector3(area.xMin, y, area.yMax), new Vector3(area.xMax, y, area.yMax), new Vector3(area.xMax, y, area.yMin), up ? Vector3.up : Vector3.down, area);
+
+			/// <summary>A flat convex piece with any number of corners.</summary>
+			public void Flat(Material material, Vector2[] corners, float y, bool up)
+			{
+				var part = Of(material);
+				Fan(part.Points, part.Triangles, corners, y, up);
+				foreach (var corner in corners)
+				{
+					part.Normals.Add(up ? Vector3.up : Vector3.down);
+					part.Metres.Add(corner);
+				}
+			}
+
+			public static void Fan(List<Vector3> points, List<int> triangles, Vector2[] corners, float y, bool up)
+			{
+				var first = points.Count;
+				foreach (var corner in corners) points.Add(new Vector3(corner.x, y, corner.y));
+				for (var i = 1; i + 1 < corners.Length; i++)
+				{
+					var (a, b) = (corners[i] - corners[0], corners[i + 1] - corners[0]);
+					// Seen from above the corners of a front side go clockwise.
+					var seen = a.x * b.y - a.y * b.x < 0f == up;
+					triangles.AddRange(seen ? new[] { first, first + i, first + i + 1 } : new[] { first, first + i + 1, first + i });
+				}
+			}
 
 			static Vector3 Point(Vector2 origin, Vector2 along, float x, float y)
 			{
